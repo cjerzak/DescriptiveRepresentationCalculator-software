@@ -1,4 +1,6 @@
-f2n <- function(.){  as.numeric(as.character(.)) }
+f2n <- function(.){
+  if(is.numeric(.)) as.numeric(.) else as.numeric(as.character(.))
+}
 
 #' Validate population shares
 #'
@@ -31,17 +33,41 @@ validatePopShares <- function(PopShares, tol = 1e-6) {
 #' @return A numeric vector of body shares aligned with `PopShares`.
 #' @keywords internal
 deriveBodyShares <- function(BodyMemberCharacteristics, PopShares, BodyShares = NULL) {
+  pop_names <- names(PopShares)
+  has_valid_pop_names <- !is.null(pop_names) &&
+    all(!is.na(pop_names) & pop_names != "") &&
+    anyDuplicated(pop_names) == 0L
+
   if(is.null(BodyShares)){
+    if(!has_valid_pop_names){
+      return(numeric(0))
+    }
     # warn about unmatched body members
     checkUnmatchedBodyMembers(BodyMemberCharacteristics, PopShares)
 
-    BodyShares <- prop.table(table( BodyMemberCharacteristics) )
-    BodyShares <- BodyShares[names(PopShares)]
+    tbl <- table(BodyMemberCharacteristics)
+    if(sum(tbl) == 0){
+      return(numeric(0))
+    }
+    BodyShares <- prop.table(tbl)
+    BodyShares <- BodyShares[pop_names]
     BodyShares[is.na(BodyShares)] <- 0
   } else {
     # when provided, match by name if names are present
-    if(!is.null(names(BodyShares)) && any(names(BodyShares) != "")){
-      BodyShares <- BodyShares[names(PopShares)]
+    body_names <- names(BodyShares)
+    if(!is.null(body_names)){
+      if(anyNA(body_names)){
+        return(numeric(0))
+      }
+      if(any(body_names != "")){
+        if(!has_valid_pop_names || any(body_names == "") ||
+           anyDuplicated(body_names) > 0L ||
+           length(BodyShares) != length(PopShares) ||
+           !setequal(body_names, pop_names)){
+          return(numeric(0))
+        }
+        BodyShares <- BodyShares[pop_names]
+      }
     }
   }
   BodyShares
@@ -72,11 +98,12 @@ shareDeviations <- function(PopShares, BodyShares, metric) {
 #' @return Character vector of unmatched groups (invisibly).
 #' @keywords internal
 checkUnmatchedBodyMembers <- function(BodyMemberCharacteristics, PopShares) {
-  if (is.null(names(PopShares)) || all(names(PopShares) == "")) {
+  pop_names <- names(PopShares)
+  if (is.null(pop_names) || all(is.na(pop_names) | pop_names == "")) {
     return(invisible(character(0)))
   }
   body_groups <- unique(as.character(BodyMemberCharacteristics))
-  pop_groups <- names(PopShares)
+  pop_groups <- pop_names[!is.na(pop_names) & pop_names != ""]
   unmatched <- setdiff(body_groups, pop_groups)
   if (length(unmatched) > 0) {
     warning(sprintf(

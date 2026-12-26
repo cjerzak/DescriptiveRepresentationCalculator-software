@@ -67,6 +67,10 @@ ObservedRepresentation <- function( BodyMemberCharacteristics = NULL,
 
   # derive body shares aligned with PopShares
   BodyShares <- deriveBodyShares(BodyMemberCharacteristics, PopShares, BodyShares)
+  if(length(BodyShares) != length(PopShares)){
+    warning("BodyShares could not be aligned with PopShares (check names). Returning NA.")
+    return(NA)
+  }
 
   # if any body or pop shares are NA, return NA
   if(any(is.na(BodyShares <- f2n(BodyShares)))){ return( ObservedIndex <- NA )  }

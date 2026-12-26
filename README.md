@@ -158,6 +158,9 @@ There are several other ways in which this package could be helpful in practice:
 - *Quantifying expected and observed descriptive representation:* If you want to explain what determines descriptive representation outcomes, you can use the package to compute relative representation---i.e., the level of representation relative to what we would expect based on random sampling alone. The `RelativeRepresentation` function computes this quantity directly.
 - *Control variable creation:* In other situations, researchers may want to use the expected degree of representation under the random sampling model in order to control for compositional factors such as body size and population composition. This expected representation measure is a direct quantification of how those factors should, under the random sampling model, affect representation and therefore is a useful control variable. 
 
+## Lean verification
+The [verification guide](verification/README.md) explains how to run the 5-gate Lean 4 (`DescRepVerify`) and live R + exact-rational Python differential bridge checks (`./verification/verify.sh`). The [results and boundary notes](verification/RESULTS.md) cover Rose ($L_1$) and quadratic ($L_2$) simplex axioms, Binomial-PMF closed-form expected representation and finite-body downward bias, standardized relative/comparative representation, and multi-district random and affinity aggregation.
+
 ## Feature Requests & Development Plan
 Don't hesitate to reach out to Connor Jerzak at [`connor.jerzak@austin.utexas.edu`](mailto:connor.jerzak@austin.utexas.edu)
 for package support or feature requests.

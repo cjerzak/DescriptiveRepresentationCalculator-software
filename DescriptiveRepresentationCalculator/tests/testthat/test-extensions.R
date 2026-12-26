@@ -152,7 +152,37 @@ test_that("ExpectedDistrictRepresentation validates inputs", {
   expect_error(ExpectedDistrictRepresentation(c(0.5, 0.5), concentration = 2, nDistricts = 2.5))
   expect_error(ExpectedDistrictRepresentation(c(0, 1), concentration = 2, nDistricts = 10,
                                               selectionRule = "affinity"))
+  expect_error(ExpectedDistrictRepresentation(c(0.2, 0.3, 0.5), concentration = 2, nDistricts = 5,
+                                              selectionRule = "affinity", nMonte = 1.25))
   expect_true(is.na(ExpectedDistrictRepresentation(c(NA, 0.5), concentration = 2, nDistricts = 10)))
+})
+
+test_that("ExpectedDistrictRepresentation stays finite and within [0, 1] across extreme concentrations", {
+  tiny_subnormal <- .Machine$double.xmin * .Machine$double.eps
+  for(conc in c(tiny_subnormal, 1e-300, 1e-160, 1e-18, 1e200, .Machine$double.xmax)){
+    val_k2 <- ExpectedDistrictRepresentation(c(0.3, 0.7), concentration = conc,
+                                             nDistricts = 5, selectionRule = "affinity")
+    expect_true(is.finite(val_k2) && val_k2 >= 0 && val_k2 <= 1)
+    if(conc <= 1e-50){
+      expect_equal(val_k2, 1, tolerance = 1e-14)
+    }
+  }
+  raw_loss <- ExpectedDistrictRepresentation(c(0.34, 0.66), concentration = 1e-18,
+                                             nDistricts = 2, selectionRule = "affinity",
+                                             a = 1, b = 0)
+  expect_gt(raw_loss, 0)
+
+  set.seed(101)
+  val_k3_tiny <- ExpectedDistrictRepresentation(c(0.2, 0.3, 0.5), concentration = 1e-300,
+                                                nDistricts = 5, selectionRule = "affinity",
+                                                nMonte = 100)
+  expect_equal(val_k3_tiny, 1, tolerance = 1e-14)
+
+  set.seed(102)
+  val_k3_near_tie <- ExpectedDistrictRepresentation(c(0.4, 0.399999, 0.200001),
+                                                    concentration = 1e20, nDistricts = Inf,
+                                                    selectionRule = "affinity", nMonte = 2000)
+  expect_equal(val_k3_near_tie, 0.7200002, tolerance = 1e-5)
 })
 
 # metric = "L2" (squared-deviation representation index) ----------------------
@@ -288,4 +318,39 @@ test_that("CompareRepresentation accepts pre-computed body shares", {
       ObservedRepresentation(PopShares = pop_shares, BodyShares = c("A" = 1.0, "B" = 0.0)),
     tolerance = 1e-10
   )
+})
+
+test_that("ObservedRepresentation warns and returns NA when shares cannot be aligned", {
+  expect_warning(out_unnamed <- ObservedRepresentation(c("A", "B"), c(0.5, 0.5)),
+                 "could not be aligned")
+  expect_true(is.na(out_unnamed))
+
+  expect_warning(out_partial <- ObservedRepresentation(c("A", "B"), c("A" = 0.5, 0.5)),
+                 "could not be aligned")
+  expect_true(is.na(out_partial))
+
+  expect_warning(out_rel <- RelativeRepresentation(c("A", "B"), c(0.5, 0.5)),
+                 "could not be aligned")
+  expect_true(is.na(out_rel))
+
+  expect_warning(out_bad_len <- ObservedRepresentation(PopShares = c(0.5, 0.5),
+                                                       BodyShares = c(0.5)),
+                 "could not be aligned")
+  expect_true(is.na(out_bad_len))
+
+  expect_warning(out_na_names <- ObservedRepresentation(
+    PopShares = pop_shares,
+    BodyShares = stats::setNames(c(0.8, 0.2), c(NA_character_, NA_character_))
+  ), "could not be aligned")
+  expect_true(is.na(out_na_names))
+
+  expect_warning(out_extra_key <- ObservedRepresentation(
+    PopShares = c("A" = 0.5, "B" = 0.5),
+    BodyShares = c("A" = 0.25, "B" = 0.25, "C" = 0.5)
+  ), "could not be aligned")
+  expect_true(is.na(out_extra_key))
+
+  # Positional unnamed BodyShares of matching length remain supported
+  expect_equal(ObservedRepresentation(PopShares = c(0.5, 0.5), BodyShares = c(0.8, 0.2)),
+               0.7, tolerance = 1e-12)
 })

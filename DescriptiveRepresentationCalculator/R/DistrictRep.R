@@ -117,10 +117,11 @@ ExpectedDistrictRepresentation <- function(PopShares, concentration, nDistricts,
   # validate PopShares (non-negative, sum to 1)
   validatePopShares(PopShares)
 
-  if(length(concentration) != 1 || !is.finite(concentration) || concentration <= 0){
+  if(!is.numeric(concentration) || length(concentration) != 1 ||
+     !is.finite(concentration) || concentration <= 0){
     stop("concentration must be a single positive, finite number.")
   }
-  if(length(nDistricts) != 1 || nDistricts < 1 ||
+  if(!is.numeric(nDistricts) || length(nDistricts) != 1 || nDistricts < 1 ||
      (is.finite(nDistricts) && nDistricts != floor(nDistricts))){
     stop("nDistricts must be a single positive integer (or Inf for the large-district limit).")
   }
@@ -129,15 +130,18 @@ ExpectedDistrictRepresentation <- function(PopShares, concentration, nDistricts,
   if(length(PopShares) == 1){ return( a * 0 + b ) }
 
   PopShares <- f2n(PopShares)
-  alpha <- concentration * PopShares
-  alpha0 <- concentration
-  D <- nDistricts
+  p_dir <- PopShares / sum(PopShares)
   K <- length(PopShares)
+  one_minus_p <- vapply(seq_len(K), function(k) sum(p_dir[-k]), numeric(1))
+  alpha <- concentration * PopShares
+  alpha0 <- concentration * sum(PopShares)
+  D <- nDistricts
 
   if(selectionRule == "random"){
-    # Propositions 1-2: E[(P_k - G_k)^2] = alpha_k*(alpha0 - alpha_k) / (D*alpha0*(alpha0+1))
+    # Propositions 1-2: E[(P_k - G_k)^2] = p_k*(1 - p_k)/D * alpha0/(alpha0 + 1)
     if(is.infinite(D)){ return( a * 0 + b ) }
-    ExpectedSqDev <- alpha * (alpha0 - alpha) / (D * alpha0 * (alpha0 + 1))
+    conc_ratio <- if(is.infinite(alpha0)) 1 else alpha0 / (alpha0 + 1)
+    ExpectedSqDev <- (p_dir * one_minus_p / D) * conc_ratio
     return( a * sum(ExpectedSqDev) + b )
   }
 
@@ -147,41 +151,75 @@ ExpectedDistrictRepresentation <- function(PopShares, concentration, nDistricts,
   }
   if(K == 2){
     # closed forms via the Beta distribution function
-    PluralityProbs <- 1 - pbeta(1/2, alpha, rev(alpha))
-    TailMoments <- PopShares * (1 - pbeta(1/2, alpha + 1, rev(alpha)))
-  } else {
-    # Monte Carlo approximation of plurality-win probabilities and tail moments
-    if(length(nMonte) != 1 || is.na(nMonte) || nMonte < 1){
-      stop("nMonte must be a single positive integer.")
+    if(any(alpha < .Machine$double.xmin) && alpha0 < .Machine$double.eps){
+      PluralityProbs <- p_dir
+    } else {
+      PluralityProbs <- pbeta(1/2, alpha, rev(alpha), lower.tail = FALSE)
     }
-    DirichletDraws <- matrix(rgamma(nMonte * K, shape = rep(alpha, each = nMonte)),
-                             nrow = nMonte, ncol = K)
-    RowTotals <- rowSums(DirichletDraws)
-    if(any(Degenerate <- RowTotals == 0)){
+    if(is.infinite(D)){
+      return( a * sum((p_dir - PluralityProbs)^2) + b )
+    }
+    w <- 1 / D
+    # Proposition 3 via subtraction-free i.i.d. decomposition:
+    # E[sum_k (P_k - G_k)^2] = (1/D) E[||P_1 - W_1||^2] + (1 - 1/D) sum_k (p_k - pi_k)^2
+    SingleDistLoss <- if(any(alpha < .Machine$double.xmin) && alpha0 < .Machine$double.eps){
+      (2 * log(2) - 1) * prod(p_dir) * alpha0
+    } else {
+      2 * sum(p_dir * (p_dir + one_minus_p / (alpha0 + 1)) *
+                pbeta(1/2, alpha + 2, rev(alpha)))
+    }
+    TotalExpectedSqDev <- w * SingleDistLoss + (1 - w) * sum((p_dir - PluralityProbs)^2)
+    return( a * TotalExpectedSqDev + b )
+  }
+
+  # Monte Carlo approximation of plurality-win probabilities and moments (K > 2)
+  if(!is.numeric(nMonte) || length(nMonte) != 1 || !is.finite(nMonte) ||
+     nMonte < 1 || nMonte != floor(nMonte)){
+    stop("nMonte must be a single positive integer.")
+  }
+  nMonte_num <- floor(as.numeric(nMonte))
+  if(any(!is.finite(alpha))){
+    DirichletDraws <- matrix(rep(p_dir, each = nMonte_num), nrow = nMonte_num, ncol = K)
+  } else {
+    DirichletDraws <- matrix(rgamma(nMonte_num * K, shape = rep(alpha, each = nMonte_num)),
+                             nrow = nMonte_num, ncol = K)
+    if(any(!is.finite(DirichletDraws))){
+      BadRows <- rowSums(!is.finite(DirichletDraws)) > 0L
+      DirichletDraws[BadRows, ] <- rep(p_dir, each = sum(BadRows))
+    }
+    RowMax <- do.call(pmax, as.data.frame(DirichletDraws))
+    if(any(Degenerate <- RowMax == 0)){
       # gamma draws can underflow to zero for tiny concentrations; in that limit,
-      # districts collapse to a single-group vertex with probability PopShares
-      VertexGroups <- sample.int(K, sum(Degenerate), replace = TRUE, prob = PopShares)
+      # districts collapse to a single-group vertex with probability p_dir
+      VertexGroups <- sample.int(K, sum(Degenerate), replace = TRUE, prob = p_dir)
       DirichletDraws[Degenerate, ] <- 0
       DirichletDraws[cbind(which(Degenerate), VertexGroups)] <- 1
-      RowTotals[Degenerate] <- 1
+      RowMax[Degenerate] <- 1
     }
-    DirichletDraws <- DirichletDraws / RowTotals
-    Winners <- max.col(DirichletDraws)
-    PluralityProbs <- tabulate(Winners, nbins = K) / nMonte
-    TailMoments <- vapply(seq_len(K),
-                          function(k){ mean(DirichletDraws[, k] * (Winners == k)) },
-                          numeric(1))
+    ScaledDraws <- DirichletDraws / RowMax
+    DirichletDraws <- ScaledDraws / rowSums(ScaledDraws)
   }
+
+  RowPeak <- do.call(pmax, as.data.frame(DirichletDraws))
+  IsMax <- DirichletDraws == RowPeak
+  Winners <- max.col(IsMax, ties.method = "first")
+  TieRows <- which(rowSums(IsMax) > 1L)
+  if(length(TieRows) > 0L){
+    Winners[TieRows] <- vapply(TieRows, function(i){
+      candidates <- which(IsMax[i, ])
+      candidates[sample.int(length(candidates), 1L)]
+    }, integer(1))
+  }
+  PluralityProbs <- tabulate(Winners, nbins = K) / nMonte_num
 
   if(is.infinite(D)){
     # Proposition 4 and its K > 2 extension
-    return( a * sum((PopShares - PluralityProbs)^2) + b )
+    return( a * sum((p_dir - PluralityProbs)^2) + b )
   }
 
-  # Proposition 3: E[(P_k - G_k)^2] = A - B + C per group
-  A_term <- PopShares^2 + alpha * (alpha0 - alpha) / (alpha0^2 * (alpha0 + 1) * D)
-  B_term <- 2 * TailMoments / D + 2 * (D - 1) * PopShares * PluralityProbs / D
-  C_term <- PluralityProbs / D + (D - 1) * PluralityProbs^2 / D
-  ExpectedSqDev <- A_term - B_term + C_term
-  return( a * sum(ExpectedSqDev) + b )
+  w <- 1 / D
+  Z <- DirichletDraws
+  Z[cbind(seq_len(nMonte_num), Winners)] <- Z[cbind(seq_len(nMonte_num), Winners)] - 1
+  TotalExpectedSqDev <- w * mean(rowSums(Z^2)) + (1 - w) * sum(colMeans(Z)^2)
+  return( a * TotalExpectedSqDev + b )
 }

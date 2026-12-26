@@ -83,8 +83,11 @@ GroupRepresentation <- function( BodyMemberCharacteristics = NULL,
   }
 
   # if any body or pop shares are NA, return NA
-  GroupLabels <- if(!is.null(names(PopShares)) && any(names(PopShares) != "")){
-    names(PopShares) } else { seq_along(PopShares) }
+  pop_names <- names(PopShares)
+  has_valid_pop_names <- !is.null(pop_names) &&
+    all(!is.na(pop_names) & pop_names != "") &&
+    anyDuplicated(pop_names) == 0L
+  GroupLabels <- if(has_valid_pop_names){ pop_names } else { seq_along(PopShares) }
   if(any(is.na(BodyShares <- f2n(BodyShares)))){ return( NA ) }
   if(any(is.na(PopShares <- f2n(PopShares)))){ return( NA ) }
 
